@@ -1,0 +1,33 @@
+name: Montage
+on:
+  workflow_run:
+    workflows: [Rendu]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id: {description: "Identifiant du rendu à monter", required: true}
+
+jobs:
+  montage:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg unzip > /dev/null && pip install -q pillow
+      - run: |
+          gh release download v1 -R "$GITHUB_REPOSITORY" -p montage.zip && unzip -q montage.zip
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -D art
+          mkdir -p frames_final && find art -name "img_*.png" -exec mv {} frames_final/ \;
+          ls frames_final | wc -l
+      - run: AXON_FONT="$PWD/fonts/InterTight.ttf" FFMPEG=ffmpeg python3 montage.py frames_final
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-finale
+          path: |
+            AXON_E02_porte.mp4
+            AXON_E02_porte_telephone.mp4
+          retention-days: 14
+          compression-level: 0
