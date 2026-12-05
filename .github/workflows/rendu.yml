@@ -1,0 +1,66 @@
+name: Rendu
+on:
+  workflow_dispatch:
+    inputs:
+      fichier: {description: "Scène", default: "porte_final.blend"}
+      debut: {description: "Première image", default: "0"}
+      fin: {description: "Dernière image", default: "839"}
+      pas: {description: "Images par machine", default: "4"}
+      liste: {description: "Images isolées, une machine chacune, ex. 36,470 (remplace début/fin)", default: ""}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      tranches: ${{ steps.p.outputs.tranches }}
+    steps:
+      - id: p
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          a, b, p = ${{ inputs.debut }}, ${{ inputs.fin }}, ${{ inputs.pas }}
+          t = [{"s": s, "e": min(s + p - 1, b)} for s in range(a, b + 1, p)]
+          liste = "${{ inputs.liste }}".strip()
+          if liste:
+              t = [{"s": int(f), "e": int(f)} for f in liste.split(",")]
+          assert len(t) <= 256, len(t)
+          print("tranches=" + json.dumps(t))
+          PY
+
+  rendu:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 256
+      matrix:
+        tranche: ${{ fromJSON(needs.plan.outputs.tranches) }}
+    steps:
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: blender
+          key: blender-5.2.2-linux-x64
+      - if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1 -R amineZEZ/perrier-rendu -p blender-5.2.2-linux-x64.tar.xz -O b.tar.xz
+          mkdir -p blender && tar -xf b.tar.xz -C blender --strip-components=1 && rm b.tar.xz
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libxrender1 libxi6 libxkbcommon0 libsm6 libgl1 libxxf86vm1 libxfixes3 libegl1 > /dev/null
+      - run: gh release download v1 -R "$GITHUB_REPOSITORY" -p "${{ inputs.fichier }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Images ${{ matrix.tranche.s }} à ${{ matrix.tranche.e }}
+        run: |
+          mkdir -p images
+          ./blender/blender -b "${{ inputs.fichier }}" -o "$PWD/images/img_####" -F PNG -t 0 \
+            -s ${{ matrix.tranche.s }} -e ${{ matrix.tranche.e }} -a 2>&1 | grep -E "Saved|Time:|Error|error" || true
+          ls images | wc -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: images-${{ matrix.tranche.s }}
+          path: images
+          retention-days: 7
+          compression-level: 0
